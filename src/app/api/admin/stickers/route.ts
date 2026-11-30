@@ -65,10 +65,13 @@ async function regenerateAndUploadR2Manifest(): Promise<any> {
         isAnimated: s.is_animated ?? true,
       }));
 
+    const coverUrl = p.cover_url || packStickers[0]?.url || null;
+
     return {
       id: p.id,
       title: p.title || formatTitle(p.name),
       iconEmoji: p.icon_emoji || detectEmoji(p.name),
+      coverUrl,
       isAnimated: p.is_animated ?? true,
       stickersCount: packStickers.length,
       stickers: packStickers,
@@ -122,10 +125,12 @@ export async function GET(request: NextRequest) {
 
     const packList = (packs || []).map((p) => {
       const packStickers = (stickers || []).filter((s) => s.pack_id === p.id);
+      const coverUrl = p.cover_url || packStickers[0]?.url || null;
       return {
         id: p.id,
         name: p.title || formatTitle(p.name),
         iconEmoji: p.icon_emoji || detectEmoji(p.name),
+        coverUrl,
         stickersCount: packStickers.length || p.stickers_count || 0,
         files: packStickers.slice(0, 15).map((s) => s.file_name),
         sampleUrls: packStickers.slice(0, 8).map((s) => s.url),
@@ -233,6 +238,9 @@ export async function POST(request: NextRequest) {
         s.sort_order = idx;
       });
 
+      const coverSticker = uploadedStickers[0];
+      const coverUrl = coverSticker?.url || null;
+
       // Upsert pack into PostgreSQL `sticker_packs`
       const { error: packUpsertErr } = await supabaseAdmin
         .from('sticker_packs')
@@ -241,6 +249,7 @@ export async function POST(request: NextRequest) {
           name: cleanPackId,
           title: packTitle,
           icon_emoji: iconEmoji,
+          cover_url: coverUrl,
           is_animated: true,
           stickers_count: uploadedStickers.length,
           manifest_url: 'https://media.zevapp.com/stickers/stickers_manifest.json',

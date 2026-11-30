@@ -10,6 +10,7 @@ interface StickerPack {
   id: string;
   name: string;
   iconEmoji?: string;
+  coverUrl?: string;
   stickersCount: number;
   files: string[];
   sampleUrls?: string[];
@@ -163,7 +164,7 @@ export function StickersManagerView() {
       setFeedback(null);
       const formData = new FormData();
       formData.append('packName', packName.trim());
-      formData.append('iconEmoji', iconEmoji.trim() || '✨');
+      formData.append('iconEmoji', '');
 
       // Append selected cover file name
       const coverFile = filePreviews[selectedCoverIndex]?.name || '';
@@ -347,8 +348,16 @@ export function StickersManagerView() {
                 <div>
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-indigo-500/10 flex items-center justify-center text-xl font-bold border border-indigo-500/20">
-                        {pack.iconEmoji || '✨'}
+                      <div className="w-11 h-11 rounded-xl bg-indigo-500/10 flex items-center justify-center text-xl font-bold border border-indigo-500/20 overflow-hidden flex-shrink-0">
+                        {pack.coverUrl ? (
+                          <img
+                            src={pack.coverUrl}
+                            alt={pack.name}
+                            className="w-full h-full object-contain p-1"
+                          />
+                        ) : (
+                          pack.iconEmoji || '✨'
+                        )}
                       </div>
                       <div>
                         <h3 className="font-semibold text-white text-base">{pack.name}</h3>
@@ -493,7 +502,7 @@ export function StickersManagerView() {
 
               <div>
                 <label className="block text-xs font-medium text-zinc-300 mb-1.5">
-                  3. Pack Folder / ID Name (e.g. `DuckEmoji`, `FunkyGoose`)
+                  2. Pack Folder / ID Name (e.g. `DuckEmoji`, `FunkyGoose`)
                 </label>
                 <input
                   type="text"
@@ -503,37 +512,6 @@ export function StickersManagerView() {
                   required
                   className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-800 border border-zinc-700 text-white placeholder-zinc-500 text-sm focus:outline-none focus:border-indigo-500"
                 />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-zinc-300 mb-1.5">
-                  4. Pack Icon Emoji (fallback preview symbol)
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={iconEmoji}
-                    onChange={(e) => setIconEmoji(e.target.value)}
-                    placeholder="🦆"
-                    className="w-20 px-3.5 py-2.5 text-center text-xl rounded-xl bg-zinc-800 border border-zinc-700 text-white placeholder-zinc-500 focus:outline-none focus:border-indigo-500"
-                  />
-                  <div className="flex gap-1.5">
-                    {['🦆', '🪿', '🐱', '🍒', '🍓', '🔥', '❤️', '😎', '🎉'].map((em) => (
-                      <button
-                        type="button"
-                        key={em}
-                        onClick={() => setIconEmoji(em)}
-                        className={`w-9 h-9 rounded-lg text-lg flex items-center justify-center transition border ${
-                          iconEmoji === em
-                            ? 'bg-indigo-600/30 border-indigo-500'
-                            : 'bg-zinc-800 border-zinc-700 hover:bg-zinc-700'
-                        }`}
-                      >
-                        {em}
-                      </button>
-                    ))}
-                  </div>
-                </div>
               </div>
 
               <div className="pt-2 flex items-center justify-end gap-3">
