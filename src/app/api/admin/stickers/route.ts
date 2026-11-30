@@ -92,7 +92,7 @@ async function regenerateAndUploadR2Manifest(): Promise<any> {
     objectKey: 'stickers/stickers_manifest.json',
     body: manifestBuffer,
     contentType: 'application/json',
-    cacheControl: 'public, max-age=60, s-maxage=300',
+    cacheControl: 'no-cache, no-store, must-revalidate, max-age=0',
   });
 
   return manifest;
