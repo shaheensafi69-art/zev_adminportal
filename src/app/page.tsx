@@ -22,6 +22,7 @@ import { SecuritySessionsView } from '@/components/views/SecuritySessionsView';
 import { SystemHealthView } from '@/components/views/SystemHealthView';
 import { CommunitiesView } from '@/components/views/CommunitiesView';
 import { CallsMonitorView } from '@/components/views/CallsMonitorView';
+import { StickersManagerView } from '@/components/views/StickersManagerView';
 import { CloudDriveView } from '@/components/views/CloudDriveView';
 import { UserFilters } from '@/components/UserFilters';
 import { UserTable } from '@/components/UserTable';
@@ -820,6 +821,10 @@ export default function AdminPage() {
             <CallsMonitorView
               onInspectUserById={handleInspectUserById}
             />
+          )}
+
+          {currentView === 'stickers' && (
+            <StickersManagerView />
           )}
 
           {currentView === 'notifications' && (

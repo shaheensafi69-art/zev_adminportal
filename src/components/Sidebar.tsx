@@ -17,6 +17,7 @@ export type NavView =
   | 'payouts'
   | 'communities'
   | 'calls'
+  | 'stickers'
   | 'cloud'
   | 'restrictions' 
   | 'reports' 
@@ -138,6 +139,13 @@ export function Sidebar({
           icon: PhoneCall,
           badge: 'RTC Live',
           badgeColor: 'bg-cyan-950/80 text-cyan-300 border-cyan-800/60',
+        },
+        {
+          id: 'stickers' as NavView,
+          label: 'Stickers & Packs',
+          icon: Sparkles,
+          badge: 'Cloud Studio',
+          badgeColor: 'bg-fuchsia-950/80 text-fuchsia-300 border-fuchsia-800/60',
         },
         {
           id: 'notifications' as NavView,
