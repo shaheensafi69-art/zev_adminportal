@@ -16,6 +16,13 @@ interface StickerPack {
   createdAt?: string;
 }
 
+interface FilePreviewItem {
+  file: File;
+  name: string;
+  url: string;
+  isImage: boolean;
+}
+
 export function StickersManagerView() {
   const [packs, setPacks] = useState<StickerPack[]>([]);
   const [totalPacks, setTotalPacks] = useState(0);
@@ -31,6 +38,8 @@ export function StickersManagerView() {
   const [packName, setPackName] = useState('');
   const [iconEmoji, setIconEmoji] = useState('✨');
   const [selectedFiles, setSelectedFiles] = useState<FileList | null>(null);
+  const [filePreviews, setFilePreviews] = useState<FilePreviewItem[]>([]);
+  const [selectedCoverIndex, setSelectedCoverIndex] = useState<number>(0);
 
   const fetchStickers = async () => {
     try {
@@ -80,6 +89,68 @@ export function StickersManagerView() {
     }
   };
 
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) {
+      setSelectedFiles(null);
+      setFilePreviews([]);
+      return;
+    }
+
+    setSelectedFiles(files);
+
+    // Clean up old object URLs
+    filePreviews.forEach((p) => {
+      if (p.url) URL.revokeObjectURL(p.url);
+    });
+
+    const previews: FilePreviewItem[] = [];
+    let detectedName = packName;
+
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      const isImg = /\.(png|webp|gif|svg|jpe?g)$/i.test(file.name);
+      const url = isImg ? URL.createObjectURL(file) : '';
+      previews.push({
+        file,
+        name: file.name,
+        url,
+        isImage: isImg,
+      });
+
+      // Auto-derive pack name if empty
+      if (!detectedName) {
+        if (file.webkitRelativePath && file.webkitRelativePath.includes('/')) {
+          detectedName = file.webkitRelativePath.split('/')[0];
+        } else {
+          const clean = file.name.replace(/\.[^/.]+$/, '');
+          const match = clean.match(/^([A-Za-z0-9]+)[_-]?\d*$/);
+          if (match && match[1]) {
+            detectedName = match[1];
+          }
+        }
+      }
+    }
+
+    setFilePreviews(previews);
+    setSelectedCoverIndex(0);
+    if (!packName && detectedName) {
+      setPackName(detectedName);
+    }
+  };
+
+  const handleCloseModal = () => {
+    filePreviews.forEach((p) => {
+      if (p.url) URL.revokeObjectURL(p.url);
+    });
+    setIsModalOpen(false);
+    setSelectedFiles(null);
+    setFilePreviews([]);
+    setPackName('');
+    setIconEmoji('✨');
+    setSelectedCoverIndex(0);
+  };
+
   const handleUploadPack = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!packName.trim() || !selectedFiles || selectedFiles.length === 0) {
@@ -93,6 +164,13 @@ export function StickersManagerView() {
       const formData = new FormData();
       formData.append('packName', packName.trim());
       formData.append('iconEmoji', iconEmoji.trim() || '✨');
+
+      // Append selected cover file name
+      const coverFile = filePreviews[selectedCoverIndex]?.name || '';
+      if (coverFile) {
+        formData.append('coverFileName', coverFile);
+      }
+
       for (let i = 0; i < selectedFiles.length; i++) {
         formData.append('files', selectedFiles[i]);
       }
@@ -108,10 +186,7 @@ export function StickersManagerView() {
           type: 'success', 
           message: data.message || `Pack '${packName}' uploaded to Cloudflare R2 and synced to database successfully!` 
         });
-        setIsModalOpen(false);
-        setPackName('');
-        setIconEmoji('✨');
-        setSelectedFiles(null);
+        handleCloseModal();
         fetchStickers();
       } else {
         setFeedback({ type: 'error', message: data.error || 'Upload failed' });
@@ -331,14 +406,14 @@ export function StickersManagerView() {
       {/* Upload Modal */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-          <div className="w-full max-w-lg rounded-2xl bg-zinc-900 border border-zinc-800 p-6 space-y-5 shadow-2xl">
+          <div className="w-full max-w-xl rounded-2xl bg-zinc-900 border border-zinc-800 p-6 space-y-5 shadow-2xl">
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold text-white flex items-center gap-2">
                 <Upload className="w-5 h-5 text-indigo-400" />
                 Upload New Sticker / Emoji Pack
               </h3>
               <button
-                onClick={() => setIsModalOpen(false)}
+                onClick={handleCloseModal}
                 className="text-zinc-400 hover:text-white text-sm"
               >
                 ✕
@@ -348,7 +423,77 @@ export function StickersManagerView() {
             <form onSubmit={handleUploadPack} className="space-y-4">
               <div>
                 <label className="block text-xs font-medium text-zinc-300 mb-1.5">
-                  Pack Folder Name (e.g. `DuckEmoji`, `FunkyGoose`, `CoolCat`)
+                  1. Select Sticker / Emoji Files (.webp, .png, .gif, .json, .tgs)
+                </label>
+                <input
+                  type="file"
+                  multiple
+                  onChange={handleFileChange}
+                  required
+                  className="w-full px-3 py-2 rounded-xl bg-zinc-800 border border-zinc-700 text-zinc-300 text-sm file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-600 file:text-white hover:file:bg-indigo-500 cursor-pointer"
+                />
+                <p className="text-[11px] text-zinc-400 mt-1.5">
+                  Direct upload to Cloudflare R2 (<code className="text-indigo-400">media.zevapp.com</code>) & instant database sync.
+                </p>
+              </div>
+
+              {/* Dynamic Sticker Preview & Cover Selection */}
+              {filePreviews.length > 0 && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="block text-xs font-semibold text-zinc-200">
+                      2. Choose Pack Cover Icon ({filePreviews.length} files selected)
+                    </label>
+                    <span className="text-[11px] text-indigo-400 font-medium truncate max-w-[200px]">
+                      Cover: {filePreviews[selectedCoverIndex]?.name}
+                    </span>
+                  </div>
+                  <div className="max-h-52 overflow-y-auto p-2.5 rounded-xl bg-zinc-950/70 border border-zinc-800 grid grid-cols-4 sm:grid-cols-6 gap-2">
+                    {filePreviews.map((p, idx) => (
+                      <div
+                        key={idx}
+                        onClick={() => setSelectedCoverIndex(idx)}
+                        className={`relative rounded-xl p-2 flex flex-col items-center justify-center cursor-pointer transition border ${
+                          selectedCoverIndex === idx
+                            ? 'bg-indigo-600/20 border-indigo-500 ring-2 ring-indigo-500/50 shadow-lg shadow-indigo-500/20'
+                            : 'bg-zinc-900 border-zinc-800 hover:border-zinc-700'
+                        }`}
+                      >
+                        {selectedCoverIndex === idx && (
+                          <span className="absolute -top-1.5 -right-1.5 bg-indigo-500 text-white rounded-full w-4 h-4 flex items-center justify-center text-[10px] shadow font-bold">
+                            ✓
+                          </span>
+                        )}
+                        <div className="w-12 h-12 flex items-center justify-center">
+                          {p.isImage ? (
+                            <img
+                              src={p.url}
+                              alt={p.name}
+                              className="w-12 h-12 object-contain rounded"
+                            />
+                          ) : (
+                            <div className="w-12 h-12 rounded bg-zinc-800 flex items-center justify-center text-[10px] font-bold text-zinc-400">
+                              {p.name.split('.').pop()?.toUpperCase() || 'FILE'}
+                            </div>
+                          )}
+                        </div>
+                        <span className="text-[10px] text-zinc-400 mt-1 truncate w-full text-center">
+                          {p.name}
+                        </span>
+                        {selectedCoverIndex === idx && (
+                          <span className="mt-0.5 text-[9px] font-bold text-indigo-400">
+                            ★ Cover
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+                  3. Pack Folder / ID Name (e.g. `DuckEmoji`, `FunkyGoose`)
                 </label>
                 <input
                   type="text"
@@ -362,7 +507,7 @@ export function StickersManagerView() {
 
               <div>
                 <label className="block text-xs font-medium text-zinc-300 mb-1.5">
-                  Pack Icon Emoji (e.g. 🦆, 🪿, 🍒, 🍓, 🐱)
+                  4. Pack Icon Emoji (fallback preview symbol)
                 </label>
                 <div className="flex items-center gap-2">
                   <input
@@ -391,26 +536,10 @@ export function StickersManagerView() {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-zinc-300 mb-1.5">
-                  Select Sticker / Emoji Files (.tgs, .json, .webp, .png, .gif)
-                </label>
-                <input
-                  type="file"
-                  multiple
-                  onChange={(e) => setSelectedFiles(e.target.files)}
-                  required
-                  className="w-full px-3 py-2 rounded-xl bg-zinc-800 border border-zinc-700 text-zinc-300 text-sm file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-600 file:text-white hover:file:bg-indigo-500 cursor-pointer"
-                />
-                <p className="text-[11px] text-zinc-400 mt-1.5">
-                  All files will be uploaded directly to Cloudflare R2 (<code className="text-indigo-400">media.zevapp.com</code>) and recorded in PostgreSQL. Zero app update required!
-                </p>
-              </div>
-
               <div className="pt-2 flex items-center justify-end gap-3">
                 <button
                   type="button"
-                  onClick={() => setIsModalOpen(false)}
+                  onClick={handleCloseModal}
                   className="px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-sm font-semibold transition"
                 >
                   Cancel

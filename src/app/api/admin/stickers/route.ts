@@ -163,6 +163,7 @@ export async function POST(request: NextRequest) {
       const formData = await request.formData();
       const rawPackName = (formData.get('packName') as string || '').trim();
       const customEmoji = (formData.get('iconEmoji') as string || '').trim();
+      const coverFileName = (formData.get('coverFileName') as string || '').trim();
       const files = formData.getAll('files') as File[];
 
       const cleanPackId = rawPackName.replace(/[^a-zA-Z0-9_-]/g, '');
@@ -215,6 +216,22 @@ export async function POST(request: NextRequest) {
           created_at: new Date().toISOString(),
         });
       }
+
+      // If a cover sticker was selected by admin, place it at sort_order 0
+      if (coverFileName) {
+        const coverIdx = uploadedStickers.findIndex(
+          (s) => s.file_name.toLowerCase() === coverFileName.toLowerCase()
+        );
+        if (coverIdx !== -1) {
+          const [coverSticker] = uploadedStickers.splice(coverIdx, 1);
+          uploadedStickers.unshift(coverSticker);
+        }
+      }
+
+      // Reassign sequential sort_order
+      uploadedStickers.forEach((s, idx) => {
+        s.sort_order = idx;
+      });
 
       // Upsert pack into PostgreSQL `sticker_packs`
       const { error: packUpsertErr } = await supabaseAdmin
