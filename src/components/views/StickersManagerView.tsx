@@ -1,10 +1,222 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   Sparkles, Upload, RefreshCw, Folder, Trash2, CheckCircle2, 
   AlertCircle, FileText, Globe, Layers, ArrowUpRight, Database
 } from 'lucide-react';
+
+function loadLottie(): Promise<any> {
+  if (typeof window === 'undefined') return Promise.reject(new Error('Window not defined'));
+  if ((window as any).lottie) return Promise.resolve((window as any).lottie);
+
+  return new Promise((resolve, reject) => {
+    const existing = document.getElementById('lottie-script');
+    if (existing) {
+      if ((window as any).lottie) {
+        resolve((window as any).lottie);
+      } else {
+        existing.addEventListener('load', () => resolve((window as any).lottie));
+        existing.addEventListener('error', reject);
+      }
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.id = 'lottie-script';
+    script.src = 'https://cdnjs.cloudflare.com/ajax/libs/bodymovin/5.12.2/lottie.min.js';
+    script.async = true;
+    script.onload = () => {
+      if ((window as any).lottie) {
+        resolve((window as any).lottie);
+      } else {
+        reject(new Error('lottie not found on window'));
+      }
+    };
+    script.onerror = () => {
+      const fbScript = document.createElement('script');
+      fbScript.src = 'https://cdn.jsdelivr.net/npm/lottie-web@5.12.2/build/player/lottie.min.js';
+      fbScript.async = true;
+      fbScript.onload = () => resolve((window as any).lottie);
+      fbScript.onerror = reject;
+      document.body.appendChild(fbScript);
+    };
+    document.body.appendChild(script);
+  });
+}
+
+const tgsCache = new Map<string, any>();
+
+function TgsThumbnail({
+  file,
+  url,
+  name,
+  isCover = false,
+  className = 'w-12 h-12',
+}: {
+  file?: File;
+  url?: string;
+  name?: string;
+  isCover?: boolean;
+  className?: string;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const animRef = useRef<any>(null);
+  const [isVisible, setIsVisible] = useState(false);
+  const [hasError, setHasError] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  // Lazy load using IntersectionObserver
+  useEffect(() => {
+    if (!containerRef.current) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          setIsVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '120px' }
+    );
+    observer.observe(containerRef.current);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!isVisible || !containerRef.current) return;
+
+    let isCancelled = false;
+
+    async function renderAnimation() {
+      try {
+        setLoading(true);
+        setHasError(false);
+
+        const cacheKey = file ? `${file.name}_${file.size}_${file.lastModified}` : (url || '');
+        let animationData = cacheKey ? tgsCache.get(cacheKey) : null;
+
+        if (!animationData) {
+          if (file) {
+            const lower = file.name.toLowerCase();
+            if (lower.endsWith('.tgs')) {
+              const ds = new DecompressionStream('gzip');
+              const stream = file.stream().pipeThrough(ds);
+              const text = await new Response(stream).text();
+              animationData = JSON.parse(text);
+            } else if (lower.endsWith('.json')) {
+              const text = await file.text();
+              animationData = JSON.parse(text);
+            }
+          } else if (url) {
+            const lower = url.toLowerCase();
+            if (lower.endsWith('.tgs')) {
+              const res = await fetch(url);
+              const ds = new DecompressionStream('gzip');
+              const stream = res.body!.pipeThrough(ds);
+              const text = await new Response(stream).text();
+              animationData = JSON.parse(text);
+            } else if (lower.endsWith('.json')) {
+              const res = await fetch(url);
+              animationData = await res.json();
+            }
+          }
+
+          if (cacheKey && animationData) {
+            tgsCache.set(cacheKey, animationData);
+          }
+        }
+
+        if (isCancelled || !containerRef.current || !animationData) {
+          if (!animationData) setHasError(true);
+          setLoading(false);
+          return;
+        }
+
+        const lottie = await loadLottie();
+        if (isCancelled || !containerRef.current) return;
+
+        if (animRef.current) {
+          try {
+            animRef.current.destroy();
+          } catch (_) {}
+          animRef.current = null;
+        }
+
+        containerRef.current.innerHTML = '';
+        const anim = lottie.loadAnimation({
+          container: containerRef.current,
+          renderer: 'svg',
+          loop: isCover,
+          autoplay: isCover,
+          animationData,
+        });
+        animRef.current = anim;
+
+        if (!isCover) {
+          anim.addEventListener('DOMLoaded', () => {
+            if (!isCancelled && anim) {
+              const total = anim.totalFrames || 30;
+              const target = Math.min(8, Math.floor(total / 3));
+              anim.goToAndStop(target, true);
+            }
+          });
+        }
+
+        setLoading(false);
+      } catch (err) {
+        if (!isCancelled) {
+          console.warn('TgsThumbnail render notice:', err);
+          setHasError(true);
+          setLoading(false);
+        }
+      }
+    }
+
+    renderAnimation();
+
+    return () => {
+      isCancelled = true;
+      if (animRef.current) {
+        try {
+          animRef.current.destroy();
+        } catch (_) {}
+        animRef.current = null;
+      }
+    };
+  }, [isVisible, file, url, isCover]);
+
+  const handleMouseEnter = () => {
+    if (animRef.current && !isCover) {
+      animRef.current.play();
+    }
+  };
+
+  const handleMouseLeave = () => {
+    if (animRef.current && !isCover) {
+      animRef.current.pause();
+    }
+  };
+
+  return (
+    <div
+      ref={containerRef}
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={handleMouseLeave}
+      className={`relative ${className} flex items-center justify-center overflow-hidden [&>svg]:w-full [&>svg]:h-full [&>svg]:object-contain`}
+    >
+      {loading && (
+        <div className="absolute inset-0 flex items-center justify-center bg-zinc-800/40 rounded">
+          <div className="w-3 h-3 border-2 border-indigo-400 border-t-transparent rounded-full animate-spin" />
+        </div>
+      )}
+      {hasError && !loading && (
+        <div className="w-full h-full rounded bg-zinc-800 flex items-center justify-center text-[10px] font-bold text-zinc-400">
+          {name?.split('.').pop()?.toUpperCase() || 'TGS'}
+        </div>
+      )}
+    </div>
+  );
+}
 
 interface StickerPack {
   id: string;
@@ -350,11 +562,20 @@ export function StickersManagerView() {
                     <div className="flex items-center gap-3">
                       <div className="w-11 h-11 rounded-xl bg-indigo-500/10 flex items-center justify-center text-xl font-bold border border-indigo-500/20 overflow-hidden flex-shrink-0">
                         {pack.coverUrl ? (
-                          <img
-                            src={pack.coverUrl}
-                            alt={pack.name}
-                            className="w-full h-full object-contain p-1"
-                          />
+                          (pack.coverUrl.toLowerCase().endsWith('.tgs') || pack.coverUrl.toLowerCase().endsWith('.json')) ? (
+                            <TgsThumbnail
+                              url={pack.coverUrl}
+                              name={pack.name}
+                              isCover={true}
+                              className="w-full h-full p-1"
+                            />
+                          ) : (
+                            <img
+                              src={pack.coverUrl}
+                              alt={pack.name}
+                              className="w-full h-full object-contain p-1"
+                            />
+                          )
                         ) : (
                           pack.iconEmoji || '✨'
                         )}
@@ -453,11 +674,29 @@ export function StickersManagerView() {
                     <label className="block text-xs font-semibold text-zinc-200">
                       2. Choose Pack Cover Icon ({filePreviews.length} files selected)
                     </label>
-                    <span className="text-[11px] text-indigo-400 font-medium truncate max-w-[200px]">
-                      Cover: {filePreviews[selectedCoverIndex]?.name}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <div className="w-6 h-6 rounded-lg bg-indigo-500/10 border border-indigo-500/30 overflow-hidden flex items-center justify-center flex-shrink-0">
+                        {filePreviews[selectedCoverIndex]?.isImage ? (
+                          <img
+                            src={filePreviews[selectedCoverIndex]?.url}
+                            alt="Cover"
+                            className="w-full h-full object-contain"
+                          />
+                        ) : (
+                          <TgsThumbnail
+                            file={filePreviews[selectedCoverIndex]?.file}
+                            name={filePreviews[selectedCoverIndex]?.name}
+                            isCover={true}
+                            className="w-full h-full"
+                          />
+                        )}
+                      </div>
+                      <span className="text-[11px] text-indigo-400 font-medium truncate max-w-[180px]">
+                        {filePreviews[selectedCoverIndex]?.name}
+                      </span>
+                    </div>
                   </div>
-                  <div className="max-h-52 overflow-y-auto p-2.5 rounded-xl bg-zinc-950/70 border border-zinc-800 grid grid-cols-4 sm:grid-cols-6 gap-2">
+                  <div className="max-h-56 overflow-y-auto p-2.5 rounded-xl bg-zinc-950/70 border border-zinc-800 grid grid-cols-4 sm:grid-cols-6 gap-2">
                     {filePreviews.map((p, idx) => (
                       <div
                         key={idx}
@@ -469,7 +708,7 @@ export function StickersManagerView() {
                         }`}
                       >
                         {selectedCoverIndex === idx && (
-                          <span className="absolute -top-1.5 -right-1.5 bg-indigo-500 text-white rounded-full w-4 h-4 flex items-center justify-center text-[10px] shadow font-bold">
+                          <span className="absolute -top-1.5 -right-1.5 bg-indigo-500 text-white rounded-full w-4 h-4 flex items-center justify-center text-[10px] shadow font-bold z-10">
                             ✓
                           </span>
                         )}
@@ -479,6 +718,13 @@ export function StickersManagerView() {
                               src={p.url}
                               alt={p.name}
                               className="w-12 h-12 object-contain rounded"
+                            />
+                          ) : (p.name.toLowerCase().endsWith('.tgs') || p.name.toLowerCase().endsWith('.json')) ? (
+                            <TgsThumbnail
+                              file={p.file}
+                              name={p.name}
+                              isCover={selectedCoverIndex === idx}
+                              className="w-12 h-12 rounded"
                             />
                           ) : (
                             <div className="w-12 h-12 rounded bg-zinc-800 flex items-center justify-center text-[10px] font-bold text-zinc-400">
