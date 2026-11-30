@@ -3,14 +3,17 @@
 import React, { useState, useEffect } from 'react';
 import { 
   Sparkles, Upload, RefreshCw, Folder, Trash2, CheckCircle2, 
-  AlertCircle, FileText, Globe, Layers, ArrowUpRight
+  AlertCircle, FileText, Globe, Layers, ArrowUpRight, Database
 } from 'lucide-react';
 
 interface StickerPack {
   id: string;
   name: string;
+  iconEmoji?: string;
   stickersCount: number;
   files: string[];
+  sampleUrls?: string[];
+  createdAt?: string;
 }
 
 export function StickersManagerView() {
@@ -26,6 +29,7 @@ export function StickersManagerView() {
   // Upload modal state
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [packName, setPackName] = useState('');
+  const [iconEmoji, setIconEmoji] = useState('✨');
   const [selectedFiles, setSelectedFiles] = useState<FileList | null>(null);
 
   const fetchStickers = async () => {
@@ -38,9 +42,12 @@ export function StickersManagerView() {
         setTotalPacks(data.totalPacks || 0);
         setTotalStickers(data.totalStickers || 0);
         setManifestFound(data.manifestFound || false);
+      } else {
+        setFeedback({ type: 'error', message: data.error || 'Failed to fetch stickers' });
       }
     } catch (err: any) {
       console.error('Failed to load stickers:', err);
+      setFeedback({ type: 'error', message: err.message });
     } finally {
       setLoading(false);
     }
@@ -85,6 +92,7 @@ export function StickersManagerView() {
       setFeedback(null);
       const formData = new FormData();
       formData.append('packName', packName.trim());
+      formData.append('iconEmoji', iconEmoji.trim() || '✨');
       for (let i = 0; i < selectedFiles.length; i++) {
         formData.append('files', selectedFiles[i]);
       }
@@ -96,9 +104,13 @@ export function StickersManagerView() {
       const data = await res.json();
 
       if (data.success) {
-        setFeedback({ type: 'success', message: `Pack '${packName}' uploaded and manifest generated automatically!` });
+        setFeedback({ 
+          type: 'success', 
+          message: data.message || `Pack '${packName}' uploaded to Cloudflare R2 and synced to database successfully!` 
+        });
         setIsModalOpen(false);
         setPackName('');
+        setIconEmoji('✨');
         setSelectedFiles(null);
         fetchStickers();
       } else {
@@ -112,7 +124,7 @@ export function StickersManagerView() {
   };
 
   const handleDeletePack = async (id: string) => {
-    if (!confirm(`Are you sure you want to delete pack '${id}'? This will remove files and update the manifest.`)) {
+    if (!confirm(`Are you sure you want to delete pack '${id}'? This will remove all stickers in this pack from database and update manifest.`)) {
       return;
     }
 
@@ -150,11 +162,11 @@ export function StickersManagerView() {
               <h1 className="text-2xl font-bold tracking-tight text-white flex items-center gap-2">
                 Stickers & Dynamic Packs
                 <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-medium">
-                  Live Sync
+                  Cloudflare R2 Live
                 </span>
               </h1>
               <p className="text-sm text-zinc-400 mt-0.5">
-                Manage global animated sticker packs for ZEV Chat and Live broadcasts with zero app update requirements.
+                Manage global animated sticker packs for ZEV Chat and Live broadcasts with Cloudflare R2 and Supabase database.
               </p>
             </div>
           </div>
@@ -167,7 +179,7 @@ export function StickersManagerView() {
             className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-sm font-semibold transition border border-zinc-700/60 disabled:opacity-50"
           >
             <RefreshCw className={`w-4 h-4 ${generating ? 'animate-spin' : ''}`} />
-            {generating ? 'Running Generator...' : 'Run Manifest Generator'}
+            {generating ? 'Running Sync...' : 'Sync Manifest (R2)'}
           </button>
 
           <button
@@ -206,7 +218,7 @@ export function StickersManagerView() {
             <Folder className="w-4 h-4 text-indigo-400" />
           </div>
           <p className="text-2xl font-bold text-white mt-2">{totalPacks}</p>
-          <span className="text-xs text-zinc-500 mt-1 block">Live in ZEV App</span>
+          <span className="text-xs text-zinc-500 mt-1 block">Live in Database & R2</span>
         </div>
 
         <div className="p-5 rounded-2xl bg-zinc-900/60 border border-zinc-800/80 backdrop-blur-md">
@@ -215,27 +227,25 @@ export function StickersManagerView() {
             <Layers className="w-4 h-4 text-cyan-400" />
           </div>
           <p className="text-2xl font-bold text-white mt-2">{totalStickers}</p>
-          <span className="text-xs text-zinc-500 mt-1 block">TGS / JSON / WebP</span>
-        </div>
-
-        <div className="p-5 rounded-2xl bg-zinc-900/60 border border-zinc-800/80 backdrop-blur-md">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-zinc-400">Manifest Status</span>
-            <FileText className="w-4 h-4 text-emerald-400" />
-          </div>
-          <p className="text-lg font-bold text-emerald-400 mt-2">
-            {manifestFound ? 'Active & Synced' : 'Needs Generation'}
-          </p>
-          <span className="text-xs text-zinc-500 mt-1 block">stickers_manifest.json</span>
+          <span className="text-xs text-zinc-500 mt-1 block">TGS / JSON / WebP / PNG</span>
         </div>
 
         <div className="p-5 rounded-2xl bg-zinc-900/60 border border-zinc-800/80 backdrop-blur-md">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-zinc-400">Cloudflare R2 CDN</span>
-            <Globe className="w-4 h-4 text-amber-400" />
+            <Globe className="w-4 h-4 text-emerald-400" />
           </div>
-          <p className="text-lg font-bold text-white mt-2">Zero App Update</p>
-          <span className="text-xs text-zinc-500 mt-1 block">Instant Client Broadcast</span>
+          <p className="text-lg font-bold text-emerald-400 mt-2">media.zevapp.com</p>
+          <span className="text-xs text-zinc-500 mt-1 block">Zero App Update Sync</span>
+        </div>
+
+        <div className="p-5 rounded-2xl bg-zinc-900/60 border border-zinc-800/80 backdrop-blur-md">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-zinc-400">Database Engine</span>
+            <Database className="w-4 h-4 text-amber-400" />
+          </div>
+          <p className="text-lg font-bold text-white mt-2">PostgreSQL</p>
+          <span className="text-xs text-zinc-500 mt-1 block">sticker_packs & stickers</span>
         </div>
       </div>
 
@@ -246,11 +256,11 @@ export function StickersManagerView() {
         {loading ? (
           <div className="p-12 text-center text-zinc-400">
             <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-indigo-400" />
-            Loading sticker packs...
+            Loading sticker packs from database...
           </div>
         ) : packs.length === 0 ? (
           <div className="p-12 text-center bg-zinc-900/40 rounded-2xl border border-zinc-800 text-zinc-400">
-            No packs found. Click "Upload New Pack" to add your first animated sticker pack!
+            No packs found. Click &quot;Upload New Pack&quot; to add your first animated sticker pack!
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -262,8 +272,8 @@ export function StickersManagerView() {
                 <div>
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-indigo-500/10 flex items-center justify-center text-indigo-400 font-bold border border-indigo-500/20">
-                        {pack.name.slice(0, 1)}
+                      <div className="w-10 h-10 rounded-xl bg-indigo-500/10 flex items-center justify-center text-xl font-bold border border-indigo-500/20">
+                        {pack.iconEmoji || '✨'}
                       </div>
                       <div>
                         <h3 className="font-semibold text-white text-base">{pack.name}</h3>
@@ -284,12 +294,12 @@ export function StickersManagerView() {
                     <span className="px-2.5 py-1 rounded-lg bg-zinc-800 text-xs font-semibold text-zinc-300">
                       {pack.stickersCount} Stickers
                     </span>
-                    <span className="px-2.5 py-1 rounded-lg bg-indigo-500/10 text-xs font-semibold text-indigo-300 border border-indigo-500/20">
-                      60 FPS Vector
+                    <span className="px-2.5 py-1 rounded-lg bg-emerald-500/10 text-xs font-semibold text-emerald-400 border border-emerald-500/20">
+                      Cloudflare R2 Live
                     </span>
                   </div>
 
-                  {pack.files.length > 0 && (
+                  {pack.files && pack.files.length > 0 && (
                     <div className="mt-4 pt-3 border-t border-zinc-800/80">
                       <p className="text-xs text-zinc-500 mb-2 font-medium">Sample Files:</p>
                       <div className="flex flex-wrap gap-1.5">
@@ -307,7 +317,7 @@ export function StickersManagerView() {
                 </div>
 
                 <div className="mt-5 pt-3 border-t border-zinc-800/80 flex items-center justify-between text-xs text-zinc-500">
-                  <span>Folder: assets/stikers/{pack.id}</span>
+                  <span className="truncate max-w-[200px]">media.zevapp.com/stickers/{pack.id}</span>
                   <span className="text-emerald-400 font-medium flex items-center gap-1">
                     Ready <ArrowUpRight className="w-3 h-3" />
                   </span>
@@ -325,7 +335,7 @@ export function StickersManagerView() {
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold text-white flex items-center gap-2">
                 <Upload className="w-5 h-5 text-indigo-400" />
-                Upload New Sticker Pack
+                Upload New Sticker / Emoji Pack
               </h3>
               <button
                 onClick={() => setIsModalOpen(false)}
@@ -338,13 +348,13 @@ export function StickersManagerView() {
             <form onSubmit={handleUploadPack} className="space-y-4">
               <div>
                 <label className="block text-xs font-medium text-zinc-300 mb-1.5">
-                  Pack Folder Name (e.g. `FunkyGoose` or `CuteKitten`)
+                  Pack Folder Name (e.g. `DuckEmoji`, `FunkyGoose`, `CoolCat`)
                 </label>
                 <input
                   type="text"
                   value={packName}
                   onChange={(e) => setPackName(e.target.value)}
-                  placeholder="CamelCase or clean name"
+                  placeholder="e.g. DuckEmoji"
                   required
                   className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-800 border border-zinc-700 text-white placeholder-zinc-500 text-sm focus:outline-none focus:border-indigo-500"
                 />
@@ -352,7 +362,38 @@ export function StickersManagerView() {
 
               <div>
                 <label className="block text-xs font-medium text-zinc-300 mb-1.5">
-                  Select Sticker Files (.tgs, .json, .webp, .png)
+                  Pack Icon Emoji (e.g. 🦆, 🪿, 🍒, 🍓, 🐱)
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={iconEmoji}
+                    onChange={(e) => setIconEmoji(e.target.value)}
+                    placeholder="🦆"
+                    className="w-20 px-3.5 py-2.5 text-center text-xl rounded-xl bg-zinc-800 border border-zinc-700 text-white placeholder-zinc-500 focus:outline-none focus:border-indigo-500"
+                  />
+                  <div className="flex gap-1.5">
+                    {['🦆', '🪿', '🐱', '🍒', '🍓', '🔥', '❤️', '😎', '🎉'].map((em) => (
+                      <button
+                        type="button"
+                        key={em}
+                        onClick={() => setIconEmoji(em)}
+                        className={`w-9 h-9 rounded-lg text-lg flex items-center justify-center transition border ${
+                          iconEmoji === em
+                            ? 'bg-indigo-600/30 border-indigo-500'
+                            : 'bg-zinc-800 border-zinc-700 hover:bg-zinc-700'
+                        }`}
+                      >
+                        {em}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+                  Select Sticker / Emoji Files (.tgs, .json, .webp, .png, .gif)
                 </label>
                 <input
                   type="file"
@@ -361,8 +402,8 @@ export function StickersManagerView() {
                   required
                   className="w-full px-3 py-2 rounded-xl bg-zinc-800 border border-zinc-700 text-zinc-300 text-sm file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-600 file:text-white hover:file:bg-indigo-500 cursor-pointer"
                 />
-                <p className="text-[11px] text-zinc-500 mt-1.5">
-                  You can select 10 to 50 files at once. The manifest generator will automatically run in the background.
+                <p className="text-[11px] text-zinc-400 mt-1.5">
+                  All files will be uploaded directly to Cloudflare R2 (<code className="text-indigo-400">media.zevapp.com</code>) and recorded in PostgreSQL. Zero app update required!
                 </p>
               </div>
 
@@ -382,10 +423,10 @@ export function StickersManagerView() {
                   {uploading ? (
                     <>
                       <RefreshCw className="w-4 h-4 animate-spin" />
-                      Uploading & Generating...
+                      Uploading to Cloudflare R2...
                     </>
                   ) : (
-                    'Upload & Generate'
+                    'Upload to Cloudflare R2'
                   )}
                 </button>
               </div>

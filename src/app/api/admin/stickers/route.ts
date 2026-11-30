@@ -1,70 +1,150 @@
 import { NextRequest, NextResponse } from 'next/server';
-import fs from 'fs';
-import path from 'path';
-import { exec } from 'child_process';
-import util from 'util';
 import { requireAdminSession } from '@/lib/adminAuth';
+import { supabaseAdmin } from '@/lib/supabaseAdmin';
+import { 
+  uploadObjectToR2, 
+  deleteObjectFromR2, 
+  getStickerContentType, 
+  getR2Config 
+} from '@/lib/r2';
 
-const execPromise = util.promisify(exec);
+function formatTitle(name: string): string {
+  const s = name.replace(/([a-z])([A-Z])/g, '$1 $2');
+  return s.replace(/[_-]/g, ' ').trim();
+}
 
-const APP_ROOT = path.resolve(process.cwd(), '../zev-app');
-const STICKERS_DIR = path.join(APP_ROOT, 'assets/stikers');
-const GENERATOR_SCRIPT = path.join(APP_ROOT, 'tools/stickers_manifest_generator.py');
-const MANIFEST_PATH = path.join(STICKERS_DIR, 'stickers_manifest.json');
+function detectEmoji(name: string): string {
+  const lower = name.toLowerCase();
+  if (lower.includes('goose') || lower.includes('duck') || lower.includes('bird')) return '🪿';
+  if (lower.includes('cherry')) return '🍒';
+  if (lower.includes('strawberry') || lower.includes('berry')) return '🍓';
+  if (lower.includes('cat') || lower.includes('kitten')) return '🐱';
+  if (lower.includes('dog') || lower.includes('puppy')) return '🐶';
+  if (lower.includes('bear')) return '🐻';
+  if (lower.includes('fire') || lower.includes('flame')) return '🔥';
+  if (lower.includes('love') || lower.includes('heart')) return '❤️';
+  if (lower.includes('cool') || lower.includes('meme')) return '😎';
+  if (lower.includes('fun') || lower.includes('party')) return '🎉';
+  return '✨';
+}
+
+/**
+ * Regenerates the stickers_manifest.json from database records
+ * and uploads it directly to Cloudflare R2 (media.zevapp.com).
+ */
+async function regenerateAndUploadR2Manifest(): Promise<any> {
+  const { data: packs, error: packsErr } = await supabaseAdmin
+    .from('sticker_packs')
+    .select('*')
+    .order('created_at', { ascending: true });
+
+  if (packsErr) {
+    console.error('Error fetching sticker packs for manifest:', packsErr);
+    throw new Error(`Failed to fetch sticker packs: ${packsErr.message}`);
+  }
+
+  const { data: stickers, error: stickersErr } = await supabaseAdmin
+    .from('stickers')
+    .select('*')
+    .order('sort_order', { ascending: true });
+
+  if (stickersErr) {
+    console.error('Error fetching stickers for manifest:', stickersErr);
+    throw new Error(`Failed to fetch stickers: ${stickersErr.message}`);
+  }
+
+  const formattedPacks = (packs || []).map((p) => {
+    const packStickers = (stickers || [])
+      .filter((s) => s.pack_id === p.id)
+      .map((s) => ({
+        id: s.id,
+        name: s.name,
+        emoji: s.emoji || p.icon_emoji || '✨',
+        url: s.url,
+        localAsset: s.local_asset || null,
+        isAnimated: s.is_animated ?? true,
+      }));
+
+    return {
+      id: p.id,
+      title: p.title || formatTitle(p.name),
+      iconEmoji: p.icon_emoji || detectEmoji(p.name),
+      isAnimated: p.is_animated ?? true,
+      stickersCount: packStickers.length,
+      stickers: packStickers,
+    };
+  });
+
+  const manifest = {
+    version: 1,
+    generatedAt: new Date().toISOString(),
+    cdnBase: 'https://media.zevapp.com/stickers',
+    totalPacks: formattedPacks.length,
+    totalStickers: formattedPacks.reduce((acc, p) => acc + p.stickersCount, 0),
+    packs: formattedPacks,
+  };
+
+  const manifestBuffer = Buffer.from(JSON.stringify(manifest, null, 2), 'utf-8');
+  await uploadObjectToR2({
+    objectKey: 'stickers/stickers_manifest.json',
+    body: manifestBuffer,
+    contentType: 'application/json',
+    cacheControl: 'public, max-age=60, s-maxage=300',
+  });
+
+  return manifest;
+}
 
 export async function GET(request: NextRequest) {
   const auth = requireAdminSession(request);
   if (!auth.ok) return auth.response;
 
   try {
-    if (!fs.existsSync(STICKERS_DIR)) {
-      return NextResponse.json({
-        success: true,
-        packs: [],
-        totalPacks: 0,
-        totalStickers: 0,
-        manifestFound: false,
-        warning: `Directory not found: ${STICKERS_DIR}`,
-      });
+    const { data: packs, error: packsErr } = await supabaseAdmin
+      .from('sticker_packs')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (packsErr) {
+      console.error('Database query error on sticker_packs:', packsErr);
+      return NextResponse.json({ success: false, error: packsErr.message }, { status: 500 });
     }
 
-    const entries = fs.readdirSync(STICKERS_DIR, { withFileTypes: true });
-    const packFolders = entries.filter((e) => e.isDirectory() && !e.name.startsWith('.'));
+    const { data: stickers, error: stErr } = await supabaseAdmin
+      .from('stickers')
+      .select('*')
+      .order('sort_order', { ascending: true });
 
-    let totalStickers = 0;
-    const packs = packFolders.map((dir) => {
-      const folderPath = path.join(STICKERS_DIR, dir.name);
-      const files = fs
-        .readdirSync(folderPath)
-        .filter((f) => !f.startsWith('.') && /\.(tgs|json|webp|png)$/i.test(f));
+    if (stErr) {
+      console.error('Database query error on stickers:', stErr);
+      return NextResponse.json({ success: false, error: stErr.message }, { status: 500 });
+    }
 
-      totalStickers += files.length;
-
+    const packList = (packs || []).map((p) => {
+      const packStickers = (stickers || []).filter((s) => s.pack_id === p.id);
       return {
-        id: dir.name,
-        name: dir.name.replace(/([a-z])([A-Z])/g, '$1 $2'),
-        stickersCount: files.length,
-        files: files.slice(0, 15),
+        id: p.id,
+        name: p.title || formatTitle(p.name),
+        iconEmoji: p.icon_emoji || detectEmoji(p.name),
+        stickersCount: packStickers.length || p.stickers_count || 0,
+        files: packStickers.slice(0, 15).map((s) => s.file_name),
+        sampleUrls: packStickers.slice(0, 8).map((s) => s.url),
+        createdAt: p.created_at,
       };
     });
 
-    let manifestData = null;
-    if (fs.existsSync(MANIFEST_PATH)) {
-      try {
-        manifestData = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf-8'));
-      } catch (_) {}
-    }
+    const totalStickers = (stickers || []).length;
 
     return NextResponse.json({
       success: true,
-      packs,
-      totalPacks: packs.length,
+      packs: packList,
+      totalPacks: packList.length,
       totalStickers,
-      manifestFound: !!manifestData,
-      manifest: manifestData,
+      manifestFound: true,
+      cdnBase: 'https://media.zevapp.com/stickers',
     });
   } catch (err: any) {
-    console.error('Error reading stickers in admin:', err);
+    console.error('Error fetching stickers in admin API:', err);
     return NextResponse.json({ success: false, error: err.message }, { status: 500 });
   }
 }
@@ -76,96 +156,163 @@ export async function POST(request: NextRequest) {
   try {
     const contentType = request.headers.get('content-type') || '';
 
-    // Handle Multipart form data (File uploads)
+    // ========================================================
+    // 1. MULTIPART FORM DATA: DIRECT CLOUDFLARE R2 UPLOAD
+    // ========================================================
     if (contentType.includes('multipart/form-data')) {
       const formData = await request.formData();
-      const packName = (formData.get('packName') as string || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
+      const rawPackName = (formData.get('packName') as string || '').trim();
+      const customEmoji = (formData.get('iconEmoji') as string || '').trim();
       const files = formData.getAll('files') as File[];
 
-      if (!packName) {
-        return NextResponse.json({ success: false, error: 'Pack name is required' }, { status: 400 });
+      const cleanPackId = rawPackName.replace(/[^a-zA-Z0-9_-]/g, '');
+      if (!cleanPackId) {
+        return NextResponse.json(
+          { success: false, error: 'A valid pack folder name is required (letters, numbers, hyphens).' },
+          { status: 400 }
+        );
       }
 
-      const targetDir = path.join(STICKERS_DIR, packName);
-      if (!fs.existsSync(targetDir)) {
-        fs.mkdirSync(targetDir, { recursive: true });
+      if (!files || files.length === 0) {
+        return NextResponse.json(
+          { success: false, error: 'Please select at least one sticker file (.tgs, .json, .webp, .png).' },
+          { status: 400 }
+        );
       }
 
-      let savedCount = 0;
-      for (const file of files) {
+      const packTitle = formatTitle(cleanPackId);
+      const iconEmoji = customEmoji || detectEmoji(cleanPackId);
+
+      // Upload each file directly to Cloudflare R2
+      const uploadedStickers: any[] = [];
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
         const buffer = Buffer.from(await file.arrayBuffer());
-        const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '');
-        fs.writeFileSync(path.join(targetDir, safeName), buffer);
-        savedCount++;
+        const safeFileName = file.name.replace(/[^a-zA-Z0-9._-]/g, '');
+        const fileContentType = getStickerContentType(safeFileName);
+        const objectKey = `stickers/${cleanPackId}/${safeFileName}`;
+
+        const publicUrl = await uploadObjectToR2({
+          objectKey,
+          body: buffer,
+          contentType: fileContentType,
+          cacheControl: 'public, max-age=31536000, immutable',
+        });
+
+        const nameWithoutExt = safeFileName.replace(/\.[^/.]+$/, '');
+        const cleanName = formatTitle(nameWithoutExt);
+
+        uploadedStickers.push({
+          id: `${cleanPackId}_${nameWithoutExt}`,
+          pack_id: cleanPackId,
+          name: cleanName,
+          emoji: iconEmoji,
+          url: publicUrl,
+          file_name: safeFileName,
+          local_asset: null,
+          is_animated: true,
+          sort_order: i,
+          created_at: new Date().toISOString(),
+        });
       }
 
-      // Automatically execute manifest generator in background!
-      let generatorOutput = '';
-      try {
-        const { stdout, stderr } = await execPromise(`python3 "${GENERATOR_SCRIPT}"`, {
-          cwd: APP_ROOT,
+      // Upsert pack into PostgreSQL `sticker_packs`
+      const { error: packUpsertErr } = await supabaseAdmin
+        .from('sticker_packs')
+        .upsert({
+          id: cleanPackId,
+          name: cleanPackId,
+          title: packTitle,
+          icon_emoji: iconEmoji,
+          is_animated: true,
+          stickers_count: uploadedStickers.length,
+          manifest_url: 'https://media.zevapp.com/stickers/stickers_manifest.json',
+          updated_at: new Date().toISOString(),
         });
-        generatorOutput = stdout || stderr;
-      } catch (genErr: any) {
-        console.warn('Auto manifest generator warning:', genErr.message);
-        generatorOutput = genErr.message;
+
+      if (packUpsertErr) {
+        console.error('Error saving sticker_pack to DB:', packUpsertErr);
+        throw new Error(`Failed to save pack to database: ${packUpsertErr.message}`);
+      }
+
+      // Clear previous stickers for this pack if re-uploading
+      await supabaseAdmin.from('stickers').delete().eq('pack_id', cleanPackId);
+
+      // Insert all stickers into PostgreSQL `stickers` table in batches
+      const batchSize = 50;
+      for (let i = 0; i < uploadedStickers.length; i += batchSize) {
+        const batch = uploadedStickers.slice(i, i + batchSize);
+        const { error: batchErr } = await supabaseAdmin.from('stickers').insert(batch);
+        if (batchErr) {
+          console.error('Error saving stickers batch to DB:', batchErr);
+          throw new Error(`Failed to save stickers to database: ${batchErr.message}`);
+        }
+      }
+
+      // Automatically regenerate Cloudflare R2 stickers_manifest.json
+      let manifest = null;
+      try {
+        manifest = await regenerateAndUploadR2Manifest();
+      } catch (manErr: any) {
+        console.warn('Manifest generation warning:', manErr);
       }
 
       return NextResponse.json({
         success: true,
-        message: `Pack '${packName}' uploaded successfully (${savedCount} files)`,
-        generatorOutput,
+        message: `Pack '${packTitle}' (${uploadedStickers.length} stickers) uploaded to Cloudflare R2 and synced to database!`,
+        pack: {
+          id: cleanPackId,
+          title: packTitle,
+          iconEmoji,
+          stickersCount: uploadedStickers.length,
+        },
+        manifest,
       });
     }
 
-    // Handle JSON actions
+    // ========================================================
+    // 2. JSON ACTIONS (generate_manifest / delete_pack)
+    // ========================================================
     const body = await request.json();
     const { action, packName } = body;
 
     if (action === 'generate_manifest') {
-      const { stdout, stderr } = await execPromise(`python3 "${GENERATOR_SCRIPT}"`, {
-        cwd: APP_ROOT,
-      });
-
-      let updatedManifest = null;
-      if (fs.existsSync(MANIFEST_PATH)) {
-        try {
-          updatedManifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf-8'));
-        } catch (_) {}
-      }
-
+      const manifest = await regenerateAndUploadR2Manifest();
       return NextResponse.json({
         success: true,
-        message: 'Manifest generated and Cloudflare CDN assets synced successfully!',
-        output: stdout || stderr,
-        manifest: updatedManifest,
+        message: 'Manifest regenerated and synced to Cloudflare R2 successfully!',
+        manifest,
       });
     }
 
     if (action === 'delete_pack') {
       if (!packName) {
-        return NextResponse.json({ success: false, error: 'Pack name required' }, { status: 400 });
+        return NextResponse.json({ success: false, error: 'Pack name is required' }, { status: 400 });
       }
 
-      const targetDir = path.join(STICKERS_DIR, packName);
-      if (fs.existsSync(targetDir)) {
-        fs.rmSync(targetDir, { recursive: true, force: true });
+      // Delete from database (foreign key cascade removes all stickers)
+      const { error: delErr } = await supabaseAdmin
+        .from('sticker_packs')
+        .delete()
+        .eq('id', packName);
+
+      if (delErr) {
+        return NextResponse.json({ success: false, error: delErr.message }, { status: 500 });
       }
 
-      // Auto regenerate manifest
-      try {
-        await execPromise(`python3 "${GENERATOR_SCRIPT}"`, { cwd: APP_ROOT });
-      } catch (_) {}
+      // Regenerate manifest without this pack
+      const updatedManifest = await regenerateAndUploadR2Manifest();
 
       return NextResponse.json({
         success: true,
-        message: `Pack '${packName}' deleted and manifest updated.`,
+        message: `Pack '${packName}' deleted from database and manifest updated.`,
+        manifest: updatedManifest,
       });
     }
 
     return NextResponse.json({ success: false, error: 'Unknown action' }, { status: 400 });
   } catch (err: any) {
-    console.error('Error in stickers route:', err);
+    console.error('Error in stickers route POST:', err);
     return NextResponse.json({ success: false, error: err.message }, { status: 500 });
   }
 }
